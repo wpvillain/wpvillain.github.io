@@ -74,7 +74,7 @@ allowlist = [
     "vibe-path:directory_recursive:/private/tmp",
     "vibe-path:directory_recursive:/Users/user-name/.vibe/scratchpad",
     "vibe-path:directory_recursive:/Users/user-name/.vibe/logs/session/unified",
-    # ... plus the aludra/* glob and two exact wp-vibe-toolbox files
+    # ... plus the aludra/* glob and two exact windfinder files
 ]
 denylist = [
     ".env", "**/.env", "**/.env.local", "**/.env.production", "**/.env.development",
@@ -82,8 +82,8 @@ denylist = [
     "**/*credentials*", "**/*secret*", "**/*apikey*", "**/*api-key*",
 ]
 ```
-- `bash` is `permission = "ask"`, with an allowlist of about seventy command *prefixes*. The reference notes the allowlist replaces the default list, so mine re-adds the read-only defaults explicitly (`ls`, `cat`, `grep`, `git status`, `git diff`, `gh pr view`, ...) plus the commands my workflow actually uses (`wp option get`, `wp plugin list`, `npx phpcs`, `vendor/bin/phpcs`, `php -l`, `jq`, `node …/measure.mjs`, `python3 -m http.server 8765`).
-- The `denylist` blocks the things I never want auto-approved: `sudo`, `rm -rf` and its flag permutations, `git push --force` / `-f`, `git reset --hard`, `git clean -fd`, `git branch -D`, `sed -i`, `dd if=`, `chmod -R`, `shutdown`, `reboot`, interactive shells (`bash -i`, `tmux`, `screen`) and editors (`vim`, `nano`, `emacs`).
+- `bash` is `permission = "ask"`, with an allowlist of about seventy command *prefixes* (about 165 by 2 December, see the update at the end). The reference notes the allowlist replaces the default list, so mine re-adds the read-only defaults explicitly (`ls`, `cat`, `grep`, `git status`, `git diff`, `gh pr view`, ...) plus the commands my workflow actually uses (`wp option get`, `wp plugin list`, `npx phpcs`, `vendor/bin/phpcs`, `php -l`, `jq`, `node …/measure.mjs`, `python3 -m http.server 8765`).
+- The `denylist` blocks the things I never want auto-approved: `sudo`, `rm -rf` and its flag permutations, `git push --force` / `-f`, `git reset --hard`, `git clean -fd`, `git branch -D`, `dd if=`, `chmod -R`, `shutdown`, `reboot`, interactive shells (`bash -i`, `tmux`, `screen`) and editors (`vim`, `nano`, `emacs`).
 - `denylist_standalone` closes the sidestep: bare `python`, `python3`, `bash`, `sh`, `nohup`, `su` are refused as standalone commands, so the agent can't route around the allowlist with `python3 -c`; it has to use an allowlisted wrapper (`jq` for JSON, `php -l` for lint only). That lesson came out of the bakery demo build — see [that post]({% post_url 2026-11-13-mistral-vibe-large-4-bakery-demo-block-theme-lessons %}), lesson 5.
 - `[tools.bash]` also sets `default_timeout = 120` (six chained `magick` slices once got killed at the 30s default) and `max_output_bytes = 16000`; `[tools.grep]` has `exclude_patterns` for `node_modules/`, `.git/`, `dist/` and friends plus `codeignore_file = ".vibeignore"`; `[tools.write_file]` sets `create_parent_dirs = true` (the byte-cap keys I briefly added to it are the subject of the next section — they turned out to have no effect).
 
@@ -117,8 +117,8 @@ Against the reference defaults:
 | `outside_workdir` | `"ask"` | `"ask"` (unchanged) | I open specific paths through the allowlists instead of moving the boundary |
 | `system_prompt_id` | `"cli"` | `"cli"` | unchanged |
 | `enable_update_checks` | `true` | `true` | unchanged |
-| `active_model` | unset | `"mistral-large-4-0-3"` | pins the session to Large 4 |
-| `skill_paths` | unset | `".claude/skills"`, `"~/code/wp-vibe-toolbox/skills"` | the [wp-vibe-toolbox](https://github.com/imagewize/wp-vibe-toolbox) skills load in every project |
+| `active_model` | unset | `"mistral-large-4-0"` | pins the session to Large 4 |
+| `skill_paths` | unset | `".claude/skills"`, `"~/code/windfinder/skills"` | the [windfinder](https://github.com/imagewize/windfinder) skills (the repo was called wp-vibe-toolbox when this post was first written) load in every project |
 
 The classifier matters as much as the agent: `[utility_models] smart_approve = "devstral-small"` sends the per-call classification to a cheap small model instead of letting the session model judge itself, which the reference allows but which costs real tokens on every call. The `[[models]]` presets also include a local `llamacpp` `devstral` (alias `local`) for offline runs, and `glm-5-3` for the runs where I want a different voice. `include_commit_signature = false` keeps the `Co-Authored-By` trailer out of my commits — my repos ask for that anyway.
 
@@ -139,3 +139,19 @@ Diffing my file against the configuration reference surfaced one wart: `displaye
 The result after the scratchpad fix: shell commands against `~/.vibe/logs/session/unified/*/scratchpad/` run with no prompt, file tools never prompted in the first place, and the remaining prompts are the ones I actually want — anything outside the allowlisted trees, anything denylisted, and every risky call the smart-approve classifier holds back.
 
 For the full key list see the [configuration reference](https://docs.mistral.ai/vibe/code/cli/configuration-reference); for how the permission layers interact (agents, trusted folders, per-tool permissions, the outside-workdir check) see [Safety, approvals, and permissions](https://docs.mistral.ai/vibe/code/safety-approvals-permissions).
+
+## Update 2 December 2026: the file grew up
+
+Two weeks of WordPress work later the file has changed more than the post said, so here is the delta. The bash allowlist went from about seventy prefixes to about 165 (179 entries including the `vibe-path:` ones), and the denylist is 31 entries.
+
+**What I added, and why:**
+
+- **`/tmp` and `/private/tmp`.** On macOS `/tmp` is a symlink to `/private/tmp`, and Vibe checks the literal path in the command, so both spellings need an entry. They are now in the `bash`, `read_file`, `write_file` and `edit` allowlists, with `php /tmp/*` and `php /private/tmp/*` so throwaway PHP probes run without a prompt.
+- **Project scaffolding commands.** `wp *`, `valet *`, `cp`, `mv`, `rm`, `ln -s`, `rsync`, `touch`, `chmod +x`, `git init`, `git add`, `git commit`, `git switch`, `git restore`, `git clone`, `npm install`, `npm run`, `npx`, `composer`, `sips` and `open`. Starting a demo theme (new Valet site, plugins, first commit, photo resize) used to be a dozen approval prompts.
+- **Agents.** The windfinder agent profiles are synced into `~/.vibe/agents` with `rsync -a`, not symlinked, so a moved repo cannot leave a dangling link.
+
+**What is deliberately broad, and what holds it in check.** `wp *`, `ssh`, `npx`, `node` and `rm` will run a lot of things. `wp *` includes `wp db reset` and `wp eval-file`; `npx` and `npm run` execute whatever the project defines. I accept that on a local machine because the denylist still blocks `rm -rf` and its permutations, `git push --force`, `git reset --hard`, `git clean -f` and `git branch -D`, and `denylist_standalone` still refuses bare `python3`/`bash`. Production is only reached through wp-ops, whose tools are separate `[tools.wp_ops_*]` entries. If you copy this, narrow `wp *` back to `wp option get`, `wp plugin list` and friends before you point it at anything you cannot rebuild.
+
+**One gotcha worth its own line: a project allowlist replaces the user one.** A repo's `.vibe/config.toml` is merged over `~/.vibe/config.toml`, but list keys are replaced, not appended. A project that adds three allowlist entries and nothing else silently loses the other 160. Any project-level allowlist has to restate the baseline.
+
+**Still not done:** `~/.vibe` is not in git yet. There are now 14 `config.toml.bak-*` files next to it, which is exactly the habit the docs' version-control advice is meant to replace.
