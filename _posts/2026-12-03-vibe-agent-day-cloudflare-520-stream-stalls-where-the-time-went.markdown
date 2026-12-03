@@ -31,7 +31,7 @@ The retry log line is written when the retry fires, so a stall logged at 04:38 U
 | Cloudflare 520 (30 s retry delay) | 4 logged | ~2 min |
 | Cloudflare 504 (~1 s retry delay) | 3 logged | small, plus the unlogged wait before each 504 |
 | Classifier timeouts (10 s) | 14 | ~2.3 min |
-| ReadError / ConnectError | ~8 | seconds each |
+| ReadError / ConnectError | 9 | seconds each |
 
 Measurable total: roughly 65 to 70 minutes, about 10% of the day. The Cloudflare errors that looked so dramatic cost almost nothing, because the client retries them quickly. The stalls cost the hour, and four of the five landed within 90 minutes of each other in the afternoon.
 
@@ -43,7 +43,7 @@ Measurable total: roughly 65 to 70 minutes, about 10% of the day. The Cloudflare
 
 The logs have no per-step timings, so this comes from git commit gaps and session times. It includes any time I was away from the keyboard.
 
-- **Sentinel runs in series.** About seven runs of 40 to 120 s each, usually after each individual fix. Backgrounding them only started after I asked "what is taking all this time?".
+- **Sentinel runs in series.** Eleven runs that day (one sentinel log file per run), 40 to 120 s each, usually after each individual fix. Backgrounding them only started after I asked "what is taking all this time?".
 - **Visual parity found late.** The content width, an unstyled footer form and two sections that should have been columns surfaced only after the theme was live and the checks had passed. Each cost an edit, a check run and a screenshot.
 - **A review that missed the obvious.** The review subagent did not flag the footer form using browser defaults. A later subagent run failed with `Response validation failed ... body.data.id Field required`, so the review had to be repeated.
 - **Block serialization surprises.** Things that look right in the editor fail the sentinel's save check on WP 7.x:
@@ -59,11 +59,13 @@ Each of these became a Windfinder issue with the problem, a proposal and accepta
 
 1. [#137](https://github.com/imagewize/windfinder/issues/137): document the block serialization gotchas.
 2. [#131](https://github.com/imagewize/windfinder/issues/131): a prototype-versus-live parity gate (measure at 1440 and 390) before the first sentinel run.
-3. [#132](https://github.com/imagewize/windfinder/issues/132): the fork reviewer must check form controls against the prototype, and the subagent validation failure needs a root cause.
+3. [#132](https://github.com/imagewize/windfinder/issues/132): the `wp-reviewer` fork review step must check form controls against the prototype, and the subagent validation failure needs a root cause (retitled after review — there is no separate `fork-reviewer` profile).
 4. [#133](https://github.com/imagewize/windfinder/issues/133): collect all findings, fix them in one pass, run one background sentinel.
 5. [#134](https://github.com/imagewize/windfinder/issues/134): document stall and timeout behaviour, including `api_timeout`.
 6. [#135](https://github.com/imagewize/windfinder/issues/135): a tool-hygiene note (edit tool for pipes and quotes, copy process IDs).
 7. [#136](https://github.com/imagewize/windfinder/issues/136): an allowlist for the demo flow's `wp` and sentinel commands.
+
+Update after a pass over the open issue list: #134's body now carries the exact per-timestamp log breakdown above, #132 was retitled as noted, and two more issues came out of the same review — [#138](https://github.com/imagewize/windfinder/issues/138) (the "playbook" several issues point at does not exist in the repo yet) and [#139](https://github.com/imagewize/windfinder/issues/139) (the generated `PROMPTS.md` outcome/commit columns go stale after each stage). Together with the pre-existing #128 and #129, that makes 11 open issues.
 
 ## How to do this yourself
 
