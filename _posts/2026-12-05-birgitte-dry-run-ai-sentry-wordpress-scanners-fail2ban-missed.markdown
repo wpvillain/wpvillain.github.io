@@ -46,6 +46,36 @@ Four cloud scanners account for about three quarters of the verdicts. A typical 
 
 One batch is worth noting for the opposite reason. Three IPs went to the model together, two were blocked and one was spared. It isn't blocking everything in a batch.
 
+## How it decides something is nasty
+
+Two stages, and the expensive one only sees a small fraction of the traffic.
+
+**Stage 1: local scoring, free.** Every request gets a score from cheap heuristics, per IP, over a sliding window. A score of 1.0 or more marks the request as suspicious.
+
+| Signal | Score |
+|---|---|
+| Known scanner user agent | 1.0 |
+| Critical path (`.env`, `.git`, `.svn`, `wp-config`, AWS credentials, `.ssh`, path traversal) | 1.0 |
+| Mild paths (`wp-login`, `xmlrpc`, admin and `.php` probes) | 0.25 each, capped at 0.6 |
+| Same path hit 3 or more times | 0.8 |
+| 120 or more requests per window from one IP | 0.5 |
+| 70% or more of the last 5+ requests were errors (4xx/5xx) | 0.4 |
+| Random-looking path (entropy 4.5 or higher) | 0.4 |
+| Odd HTTP method | 0.6 |
+| Odd user agent (entropy 4.0 or higher) | 0.1 |
+| Traffic spike for that hour | 0.2 |
+
+Normal browsing scores about zero. One critical-path hit or one scanner user agent is enough on its own, which is why the three single-request IPs above showed up at around 1.1.
+
+**Stage 2: the model, only for suspicious batches.** Suspicious requests are collected for about a minute and sent to the model with IPs hashed and query strings, cookies and bodies stripped. It returns allow, challenge or block, a confidence, a reason and the offending hashes. Then deterministic rules take over:
+
+- A block needs confidence of 0.7 or higher.
+- If the model names no offender, only IPs whose own score is 1.5 or higher are blocked.
+- Allowlisted and private addresses are never blocked.
+- Blocks are per single IP (never a range) and expire after an hour.
+
+**Where a legitimate user could trip it:** heavy wp-admin sessions (repeated calls to the same path, such as heartbeat, plus admin and `.php` path matches can add up to the threshold, and then it's the model's call), pointing your own scanner at your own site, or sharing a VPN exit IP with someone who is probing. Only the allowlist reliably protects an address, so put the ones you rely on there before going live.
+
 ## "Doesn't fail2ban already do this?"
 
 I asked myself the same question, so I checked. Trellis runs fail2ban with two active jails: `sshd`, and `wordpress_wp_login` (ban after 6 failed logins). I cross-referenced the fail2ban ban log against Birgitte's audit log.
@@ -72,7 +102,7 @@ A note on monitoring spend: the "Limits → Usage" panel in Mistral's console is
 
 Dry-run is only useful if you then read the log. These are the things I'm confirming before I flip it to `live`:
 
-1. **A block cuts everything, SSH included.** The rule is `ip saddr @blocked4 drop` with no port match, at a priority ahead of the firewall's own rules. Birgitte reads only nginx logs, so it will never *detect* SSH abuse. A block it issues, though, drops all inbound traffic from that IP for the TTL (one hour), port 22 as well.
+1. **A block cuts everything, SSH included.** The rule is `ip saddr @blocked4 drop` with no port match, at a priority ahead of the firewall's own rules. Birgitte reads only nginx logs, so it will never *detect* SSH abuse. A block it issues, though, drops all inbound traffic from that IP for the TTL (one hour), port 22 as well. I've opened a [pull request](https://github.com/imagewize/birgitte/pull/15) to scope the drops to ports 80 and 443 so a block can never cut SSH; until that ships, treat a block as cutting everything.
 2. **The allowlist is my safety net, and it's thinner than it looks.** By default it follows Trellis's `ip_whitelist`, which here is `127.0.0.0/8` plus the IP I last provisioned from. Roaming IPs, VPN exits, IPv6 and monitoring services are not covered. I'm adding an explicit list first.
 3. **Weak calls.** Three IPs were flagged on a single request each. They'd be blocked for an hour, and I'm fine with that, but it's worth deciding on purpose.
 4. **A way back in.** A provider console that doesn't go through the firewall, in case I ever block myself.
