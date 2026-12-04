@@ -1,0 +1,84 @@
+---
+layout: post
+title: "What an AI Sentry Would Have Blocked on My WordPress Server in One Day"
+seo_title: "Birgitte dry-run on a Trellis WordPress server: 16 scanner IPs fail2ban missed, plus the real Mistral Small cost"
+description: "We ran Birgitte, an LLM-judged nginx log sentry, in dry-run mode on a production Trellis server. In 24 hours it flagged 16 attacker IPs that fail2ban never saw. What it found, what it cost on Mistral Small, and the allowlist and SSH gotchas to check before going live."
+date: 2026-12-05 09:00:00 +0700
+categories: wordpress trellis security
+tags: [birgitte, fail2ban, nginx, nftables, mistral, llm, wordpress, trellis, security, dry-run, scanners, wp-login, xmlrpc, devops]
+case_category: security
+case_status: documented
+---
+*I turned on Birgitte in dry-run mode on a production Trellis server. In 24 hours it flagged 16 IP addresses as attackers. fail2ban, which runs on the same box, caught none of them. Here is what it saw, what it cost, and what I'm checking before letting it block anything for real.*
+
+---
+
+## The setup
+
+[Birgitte](https://github.com/imagewize/birgitte) is a small agent that reads your nginx access logs, scores every request with cheap local heuristics (path entropy, scanner user agents, per-IP rate, error mix) and sends only the suspicious batches to an LLM for a verdict: allow, challenge or block, with a reason and a confidence. Enforcement is deliberately dumb and deterministic: an nftables set with a TTL. The model never sits in the request path.
+
+On this server it runs as the `imagewize.birgitte` Ansible role on a Trellis (Bedrock + Sage) stack:
+
+- Verdict model: Mistral Small, called through a loopback nginx proxy that holds the API key, so the key never touches the agent.
+- Enforcement mode: **dry-run**. It writes the nftables command it *would* run to an audit log and does nothing else.
+- Monthly spend cap: $10, warn only.
+
+Dry-run is the right way to start. The audit log is a day of "here is who I would have blocked, and why", and you can read it before anything can lock anyone out.
+
+## What it found
+
+In one day the audit log held about 50 block verdicts covering **16 distinct IPs**. All of them were attack traffic:
+
+| Source (anonymized) | What it did |
+|---|---|
+| `34.156.x.x` (Google Cloud range) | 500+ requests in about 10 seconds probing `.env`, `.git`, `.svn`, `wp-config`, AWS credentials |
+| `35.233.x.x`, `34.77.x.x`, `34.10.x.x` (Google Cloud ranges) | The same sweep from different cloud hosts; one added path traversal and `/etc/passwd` |
+| `20.28.x.x` (Azure range) | WordPress directory brute force |
+| `45.138.x.x` | `.git`, `.env`, `wp-config`, then `wp-login` and `xmlrpc`; it came back 90 minutes later |
+| `190.161.x.x`, `186.33.x.x`, `187.246.x.x`, `187.190.x.x` | `xmlrpc.php` brute force |
+| `66.234.x.x` | `wp-login.php` burst |
+| `2404:8000:…` (IPv6) | An active SQL injection tool, flagged critical |
+| Three more | A single `.env` or `wp-config` request each |
+
+Four cloud scanners account for about three quarters of the verdicts. A typical entry reads like this (one IP, anonymized):
+
+> *"systematic sensitive-file probing (.env, wp-config, config files)"* — severity high, confidence 1.0, `deny from h:…`
+
+One batch is worth noting for the opposite reason. Three IPs went to the model together, two were blocked and one was spared. It isn't blocking everything in a batch.
+
+## "Doesn't fail2ban already do this?"
+
+I asked myself the same question, so I checked. Trellis runs fail2ban with two active jails: `sshd`, and `wordpress_wp_login` (ban after 6 failed logins). I cross-referenced the fail2ban ban log against Birgitte's audit log.
+
+**Zero overlap.** On the same day fail2ban banned a handful of SSH brute-forcers and not one web client. Nothing in a stock fail2ban setup watches for `.env`, `.git`, `wp-config`, AWS-credential or traversal probes. They are the bread and butter of every scanner on the internet, and they were all getting a 404 and carrying on.
+
+The two tools are complementary. fail2ban is great at counting failures against a known pattern, and Birgitte is a judge for the web tier, where the pattern is "this looks like a scanner" rather than "this failed 6 times".
+
+As a side note, reading the fail2ban log showed one persistent SSH scanner being re-banned about every 30 minutes for weeks, because the 15-minute ban expires and it returns. That's a case for fail2ban's `recidive` jail, and it's a separate fix from anything Birgitte does.
+
+## What it costs
+
+Birgitte 0.3.0 added usage tracking, so I could measure it. After about 12 hours: 40 API calls, 175k tokens (171k in, 3.4k out), estimated at $0.0175.
+
+- Roughly 4,300 tokens per call, **98% of it input**. The cost is driven by batch size, not by how much the model says back.
+- At Mistral Small's real price ($0.15 per million input tokens, $0.60 per million output) that is about $0.028, not $0.0175. I had set a flat `0.10` per million in the role, which understated the cost by about a third. I've changed it to `0.16`.
+- A guess of 100 calls a day, 3,000 a month, lands at **about $2 a month**. The $10 cap would take about 17,000 calls.
+
+An interesting detail: the cost should *drop* in live mode. In dry-run nothing is blocked, so a scanner keeps sending requests and each batch triggers another verdict. One cloud scanner produced about 10 verdicts in 10 seconds. Once it's actually blocked, the follow-up batches never arrive.
+
+A note on monitoring spend: the "Limits → Usage" panel in Mistral's console is the usage of the Vibe CLI, not your API key, and the API usage view lags by hours. Birgitte's own `birgitte usage` command was the quickest way to check.
+
+## What I'm checking before going live
+
+Dry-run is only useful if you then read the log. These are the things I'm confirming before I flip it to `live`:
+
+1. **A block cuts everything, SSH included.** The rule is `ip saddr @blocked4 drop` with no port match, at a priority ahead of the firewall's own rules. Birgitte reads only nginx logs, so it will never *detect* SSH abuse. A block it issues, though, drops all inbound traffic from that IP for the TTL (one hour), port 22 as well.
+2. **The allowlist is my safety net, and it's thinner than it looks.** By default it follows Trellis's `ip_whitelist`, which here is `127.0.0.0/8` plus the IP I last provisioned from. Roaming IPs, VPN exits, IPv6 and monitoring services are not covered. I'm adding an explicit list first.
+3. **Weak calls.** Three IPs were flagged on a single request each. They'd be blocked for an hour, and I'm fine with that, but it's worth deciding on purpose.
+4. **A way back in.** A provider console that doesn't go through the firewall, in case I ever block myself.
+
+## The takeaway
+
+A day of dry-run gave me a list of 16 attackers my existing tooling had missed, a measured cost of cents per day, and a short checklist of the ways it could hurt me. That is a good trade for a tool I haven't let touch the firewall yet.
+
+If you run WordPress on Trellis, the role is `imagewize.birgitte` and the agent lives at [github.com/imagewize/birgitte](https://github.com/imagewize/birgitte). Start in dry-run, read the audit log, and fix your allowlist before you go live.
