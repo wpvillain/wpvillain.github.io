@@ -9,7 +9,7 @@ tags: [birgitte, fail2ban, nginx, nftables, mistral, llm, wordpress, trellis, se
 case_category: security
 case_status: documented
 ---
-*I turned on Birgitte in dry-run mode on a production Trellis server. In 24 hours it flagged 16 IP addresses as attackers. fail2ban, which runs on the same box, caught none of them. Here is what it saw, what it cost, and what I'm checking before letting it block anything for real.*
+*I turned on Birgitte in dry-run mode on a production Trellis server. In 24 hours it flagged 16 IP addresses. Fifteen were scanners and one was my own. fail2ban, which runs on the same box, caught none of them. Here is what it saw, what it cost, and what I'm checking before letting it block anything for real.*
 
 ---
 
@@ -27,7 +27,7 @@ Dry-run is the right way to start. The audit log is a day of "here is who I woul
 
 ## What it found
 
-In one day the audit log held about 50 block verdicts covering **16 distinct IPs**. All of them were attack traffic:
+In one day the audit log held about 50 block verdicts covering **16 distinct IPs**. Fifteen were attack traffic. The sixteenth, which I didn't recognise until I went to write my allowlist, was my own:
 
 | Source (anonymized) | What it did |
 |---|---|
@@ -37,7 +37,7 @@ In one day the audit log held about 50 block verdicts covering **16 distinct IPs
 | `45.138.x.x` | `.git`, `.env`, `wp-config`, then `wp-login` and `xmlrpc`; it came back 90 minutes later |
 | `190.161.x.x`, `186.33.x.x`, `187.246.x.x`, `187.190.x.x` | `xmlrpc.php` brute force |
 | `66.234.x.x` | `wp-login.php` burst |
-| `2404:8000:…` (IPv6) | An active SQL injection tool, flagged critical |
+| `2404:8000:…` (IPv6) | **My own home address.** Flagged critical for probe-like requests (`.env`, phpMyAdmin paths, `wp-login`, a high error rate). Dry-run saved me from blocking myself. |
 | Three more | A single `.env` or `wp-config` request each |
 
 Four cloud scanners account for about three quarters of the verdicts. A typical entry reads like this (one IP, anonymized):
@@ -103,7 +103,7 @@ A note on monitoring spend: the "Limits → Usage" panel in Mistral's console is
 Dry-run is only useful if you then read the log. These are the things I'm confirming before I flip it to `live`:
 
 1. **A block cuts everything, SSH included.** The rule is `ip saddr @blocked4 drop` with no port match, at a priority ahead of the firewall's own rules. Birgitte reads only nginx logs, so it will never *detect* SSH abuse. A block it issues, though, drops all inbound traffic from that IP for the TTL (one hour), port 22 as well. I've opened a [pull request](https://github.com/imagewize/birgitte/pull/15) to scope the drops to ports 80 and 443 so a block can never cut SSH; until that ships, treat a block as cutting everything.
-2. **The allowlist is my safety net, and it's thinner than it looks.** By default it follows Trellis's `ip_whitelist`, which here is `127.0.0.0/8` plus the IP I last provisioned from. Roaming IPs, VPN exits, IPv6 and monitoring services are not covered. I'm adding an explicit list first.
+2. **The allowlist is my safety net, and it's thinner than it looks.** By default it follows Trellis's `ip_whitelist`, which here is `127.0.0.0/8` plus the IP I last provisioned from. Roaming IPs, VPN exits, IPv6 and monitoring services are not covered, and the one false positive in the log was my own IPv6 address, which a plain IPv4 allowlist would never have matched. I'm adding an explicit list, IPv6 `/64` included, first.
 3. **Weak calls.** Three IPs were flagged on a single request each. They'd be blocked for an hour, and I'm fine with that, but it's worth deciding on purpose.
 4. **A way back in.** A provider console that doesn't go through the firewall, in case I ever block myself.
 
