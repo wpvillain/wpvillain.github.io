@@ -19,7 +19,7 @@ case_status: documented
 
 On this server it runs as the `imagewize.birgitte` Ansible role on a Trellis (Bedrock + Sage) stack:
 
-- Verdict model: Mistral Small, called through a loopback nginx proxy that holds the API key, so the key never touches the agent.
+- Verdict model: [Mistral Small 4](https://docs.mistral.ai/getting-started/models/models_overview/) (API id `mistral-small-latest`), a small Apache-2.0 model priced at $0.15 per million input and $0.60 per million output tokens, called through a loopback nginx proxy that holds the API key, so the key never touches the agent.
 - Enforcement mode: **dry-run**. It writes the nftables command it *would* run to an audit log and does nothing else.
 - Monthly spend cap: $10, warn only.
 
@@ -61,7 +61,7 @@ As a side note, reading the fail2ban log showed one persistent SSH scanner being
 Birgitte 0.3.0 added usage tracking, so I could measure it. After about 12 hours: 40 API calls, 175k tokens (171k in, 3.4k out), estimated at $0.0175.
 
 - Roughly 4,300 tokens per call, **98% of it input**. The cost is driven by batch size, not by how much the model says back.
-- At Mistral Small's real price ($0.15 per million input tokens, $0.60 per million output) that is about $0.028, not $0.0175. I had set a flat `0.10` per million in the role, which understated the cost by about a third. I've changed it to `0.16`.
+- At Mistral Small 4's real price ($0.15 per million input tokens, $0.60 per million output) that is about $0.028, not $0.0175. I had set a flat `0.10` per million in the role, which understated the cost by about a third. I've changed it to `0.16`.
 - A guess of 100 calls a day, 3,000 a month, lands at **about $2 a month**. The $10 cap would take about 17,000 calls.
 
 An interesting detail: the cost should *drop* in live mode. In dry-run nothing is blocked, so a scanner keeps sending requests and each batch triggers another verdict. One cloud scanner produced about 10 verdicts in 10 seconds. Once it's actually blocked, the follow-up batches never arrive.
