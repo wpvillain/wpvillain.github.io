@@ -92,6 +92,20 @@ Fair question, and the honest answer is that nginx already did most of the defen
 
 What nginx cannot do is remember. It answers each request on its own, so a scanner sends 500 requests, collects 500 refusals and carries on, and every one still costs a worker and a log line. The usual fix is a person reading the logs and pasting an IP into a deny list, which is exactly the step Birgitte automates. It also judges behaviour (a high error rate, random-looking paths, a scanner user agent) rather than only the patterns you thought to write down. That is the real value here: banning the source and cutting scanner noise, not stopping a breach. A fail2ban jail on repeated 403 and 444 responses would cover much of the same ground with no API cost, and I haven't tried it yet.
 
+### So what is Birgitte for, with all that in place?
+
+Think of it as the third layer, not a replacement for the first two:
+
+1. **nginx refuses.** Known-bad requests get a 403, 444 or 429 and never reach WordPress. Instant, free, no memory.
+2. **fail2ban bans on counts.** I've since added a jail that bans a source after 10 refusals in 10 minutes, on top of the existing `sshd` and `wp-login` jails. Cheap and predictable, but it only counts what a rule describes.
+3. **Birgitte judges.** It reads the same logs and asks whether a source *behaves* like an attacker, whatever it happens to be requesting. That is where it can still add something:
+   - **Requests no rule knows about.** A new probe path or a plugin exploit that nginx answers with a plain 404 never trips a counter. Entropy, error mix and a scanner user agent still stand out.
+   - **IPv6.** The fail2ban ban action here is `iptables`, which is IPv4 only. Birgitte's nftables rules cover both families.
+   - **A reason on every verdict.** The audit log says why each source was flagged, which a regex counter cannot.
+   - **No rules to maintain.** The jail is only as good as the paths I thought of.
+
+The cost is a few cents a day and one more moving part, so it has to earn its place. I'll compare the two lists after a few days (who the jail banned, who Birgitte flagged) and update this post with the result. If Birgitte only ever flags what the jail already bans, the jail wins on price.
+
 ## What it costs
 
 Birgitte 0.3.0 added usage tracking, so I could measure it. After about 12 hours: 40 API calls, 175k tokens (171k in, 3.4k out), estimated at $0.0175.
