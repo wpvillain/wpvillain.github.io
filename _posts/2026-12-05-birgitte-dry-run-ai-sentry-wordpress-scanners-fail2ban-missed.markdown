@@ -1,7 +1,7 @@
 ---
 layout: post
 title: "What an AI Sentry Would Have Blocked on My WordPress Server in One Day"
-seo_title: "Birgitte dry-run on a Trellis WordPress server: 16 scanner IPs fail2ban missed, plus the real Mistral Small cost"
+seo_title: "Birgitte dry-run on a Trellis WordPress server: 16 scanner IPs fail2ban never banned, plus the real Mistral Small cost"
 description: "We ran Birgitte, an LLM-judged nginx log sentry, in dry-run mode on a production Trellis server. In 24 hours it flagged 16 attacker IPs that fail2ban never saw. What it found, what it cost on Mistral Small, and the allowlist and SSH gotchas to check before going live."
 date: 2026-12-05 09:00:00 +0700
 categories: wordpress trellis security
@@ -86,6 +86,12 @@ The two tools are complementary. fail2ban is great at counting failures against 
 
 As a side note, reading the fail2ban log showed one persistent SSH scanner being re-banned about every 30 minutes for weeks, because the 15-minute ban expires and it returns. That's a case for fail2ban's `recidive` jail, and it's a separate fix from anything Birgitte does.
 
+## "And nginx?"
+
+Fair question, and the honest answer is that nginx already did most of the defending. The Trellis nginx config refuses these requests one by one: dotfiles like `.env` and `.git` get a 403, `xmlrpc.php` gets a 444, a list of sensitive paths is denied, and the login endpoint is rate limited with a 429. The 500-request `.env` sweep in the table above got a refusal on every request. Nothing leaked, so Birgitte did not close a hole.
+
+What nginx cannot do is remember. It answers each request on its own, so a scanner sends 500 requests, collects 500 refusals and carries on, and every one still costs a worker and a log line. The usual fix is a person reading the logs and pasting an IP into a deny list, which is exactly the step Birgitte automates. It also judges behaviour (a high error rate, random-looking paths, a scanner user agent) rather than only the patterns you thought to write down. That is the real value here: banning the source and cutting scanner noise, not stopping a breach. A fail2ban jail on repeated 403 and 444 responses would cover much of the same ground with no API cost, and I haven't tried it yet.
+
 ## What it costs
 
 Birgitte 0.3.0 added usage tracking, so I could measure it. After about 12 hours: 40 API calls, 175k tokens (171k in, 3.4k out), estimated at $0.0175.
@@ -109,6 +115,6 @@ Dry-run is only useful if you then read the log. These are the things I'm confir
 
 ## The takeaway
 
-A day of dry-run gave me a list of 16 attackers my existing tooling had missed, a measured cost of cents per day, and a short checklist of the ways it could hurt me. That is a good trade for a tool I haven't let touch the firewall yet.
+A day of dry-run gave me a list of 16 sources my existing tooling kept refusing but never banned, a measured cost of cents per day, and a short checklist of the ways it could hurt me. That is a good trade for a tool I haven't let touch the firewall yet.
 
 If you run WordPress on Trellis, the role is `imagewize.birgitte` and the agent lives at [github.com/imagewize/birgitte](https://github.com/imagewize/birgitte). Start in dry-run, read the audit log, and fix your allowlist before you go live.
