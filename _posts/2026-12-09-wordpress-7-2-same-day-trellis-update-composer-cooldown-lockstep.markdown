@@ -71,7 +71,7 @@ This is my favorite kind of failure: silent success-shaped output with a fully d
 
 The round wasn't improvised off a mental checklist. It ran against a written procedure I keep as an agent skill — [wp-update-round](https://github.com/imagewize/windfinder/tree/main/skills/wp-update-round) — which lives in [windfinder](https://github.com/imagewize/windfinder), the GitHub repo every one of my projects loads its skills from. Whatever site I'm touching, the update round is the same file: preflight `composer outdated` and `composer audit`, a decision gate between the full screenshot-diff path and the fast path, DB backups before anything touches production, the deploy run in the background, and verification against production rather than against the deploy log.
 
-For this round the skill's fast path applied — exactly one semver-safe package per site on a stack with atomic code rollback — so the before/after screenshot comparison wasn't warranted. The gates that stayed mandatory were the backups and the production verification, and both earned their place below.
+For this round the skill's fast path applied — exactly one semver-safe package per site on a stack with atomic code rollback — so the before/after screenshot comparison wasn't warranted. The gates that stayed mandatory were the backups and the production verification, and both earned their place below. (That fast-path reading turned out to be too generous for a core release; the last section covers what changed in the skill because of it.)
 
 With core installed locally, the steps per site:
 
@@ -126,6 +126,28 @@ ssh web@imagewize.com 'cd /srv/www/imagewize.com/current \
 ```
 
 `wp core version` returned 7.2 on both installs, the `db_version` option read `64486` on both (same schema version — one didn't lag the migration), and both homepages returned 200 over HTTPS. Trellis flushes the cache and reloads php-fpm as part of the deploy, so there was nothing left to purge by hand.
+
+## The check the fast path skipped
+
+After the round closed, a fair question came up: two `200`s and matching version strings prove the sites are *up* — they say nothing about whether the *layout* survived. The skill has screenshot machinery for exactly that (`wp-ops update-snapshot` / `update-compare`), and its fast path is what let me skip it.
+
+A true before/after diff was gone the moment production updated — the 7.1.5 baseline no longer exists anywhere. But the skill's step 9 still works after the fact, because it asks a different question: *is live the same as the environment I tested in?* Both sides run the same commit, same 7.2, same theme, same plugins. So I ran the snapshot pair the skill prescribes — production and the local VM, the manifest's six pages, desktop and mobile, the cookie-preferences toggle masked:
+
+```bash
+wp-ops update-snapshot https://imagewize.com \
+  --out=.playwright/screenshots/update-round-2026-12-09/prod \
+  --pages-file=.vibe/update-pages.txt --mask=.warder-preferences-toggle
+# same again against http://imagewize.test into local-after/
+
+wp-ops update-compare .../local-after .../prod --out=.../compare-prod
+```
+
+All 12 shots came back **0.000%** — live is pixel-identical to the tested stack. This check has a known blind spot worth naming: it cannot catch a regression that exists on *both* sides. If 7.2 had broken a footer identically in both environments, the diff would be a perfect 0.000% too. Only a real before/after against the pre-upgrade baseline catches that, and that baseline must be captured *before* deploying.
+
+So the skill itself got fixed. [PR #161](https://github.com/imagewize/windfinder/pull/161), merged as version 1.3.1, makes two changes to the fast path:
+
+1. **WordPress core never takes the fast path**, at any bump size — a core release changes rendering on every page and is routinely security-relevant, so a core round always gets the local before/after shots plus the production compare. The exclusion is deliberately unconditional: the changelog of a just-published release is exactly what an agent skims too fast on release day.
+2. **Every fast-path round now ends with the production-vs-local compare** after deploy, instead of stopping at status checks. "`curl -sI` returning 200 proves the site is up, not that its layout survived" is now skill text, not just a lesson.
 
 ## What I'd do differently
 
