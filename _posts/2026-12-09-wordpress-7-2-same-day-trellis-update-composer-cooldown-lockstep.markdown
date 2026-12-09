@@ -69,7 +69,11 @@ This is my favorite kind of failure: silent success-shaped output with a fully d
 
 ## The round itself
 
-With core installed locally, this is a standard update round, run per site:
+The round wasn't improvised off a mental checklist. It ran against a written procedure I keep as an agent skill — [wp-update-round](https://github.com/imagewize/windfinder/tree/main/skills/wp-update-round) — which lives in [windfinder](https://github.com/imagewize/windfinder), the GitHub repo every one of my projects loads its skills from. Whatever site I'm touching, the update round is the same file: preflight `composer outdated` and `composer audit`, a decision gate between the full screenshot-diff path and the fast path, DB backups before anything touches production, the deploy run in the background, and verification against production rather than against the deploy log.
+
+For this round the skill's fast path applied — exactly one semver-safe package per site on a stack with atomic code rollback — so the before/after screenshot comparison wasn't warranted. The gates that stayed mandatory were the backups and the production verification, and both earned their place below.
+
+With core installed locally, the steps per site:
 
 **Local verification first.** The Trellis development VM (Lima) file-syncs `site/` and `demo/`, so the new vendor tree is live the moment composer finishes. Both sites passed:
 
