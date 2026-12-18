@@ -11,7 +11,7 @@ We took a database backup of a production WordPress site over SSH, and the site 
 
 ## What we saw
 
-We were about to swap the home page for a Christmas landing page, so we ran a backup first: `wp-ops db-backup imagewize.com production`. From Jakarta, the production server (Hetzner) is a slow link: about 70 KB/s for this transfer.
+We were about to swap the home page for a Christmas landing page, so we ran a backup first: `wp-ops db-backup imagewize.com production`. From Bangkok, the production server (Hetzner) is a slow link: about 70 KB/s for this transfer.
 
 A few minutes in, `curl https://imagewize.com/` timed out at 15 seconds. The server still answered ping and SSH. On the server:
 
