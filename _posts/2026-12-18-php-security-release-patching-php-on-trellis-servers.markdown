@@ -24,7 +24,7 @@ apt_package_state: present
 trellis provision --extra-vars apt_package_state=latest --tags php production
 ```
 
-We went one step further and made it permanent in `trellis/group_vars/all/main.yml`, so every future provision picks up new patch releases automatically (this is also the upstream Trellis default):
+We went one step further and made it permanent in `trellis/group_vars/all/main.yml`, so every future provision picks up new patch releases automatically:
 
 ```diff
 -apt_package_state: present
@@ -33,7 +33,25 @@ We went one step further and made it permanent in `trellis/group_vars/all/main.y
 +apt_package_state: latest
 ```
 
-One side effect to be aware of: `apt_package_state` is also used for the base packages in the `common` role (git, curl, imagemagick, …), so those track latest too on provision. That's standard Trellis behavior and desirable for security updates — but if you want base packages pinned while PHP floats, scope a separate variable to the `php` role instead.
+One side effect to be aware of: `apt_package_state` is also used for the base packages in the `common` role (git, curl, imagemagick, …), so those track latest too on provision.
+
+## Permanent `latest` vs Roots' per-run override
+
+Worth knowing what upstream actually intends here: `apt_package_state: present` is still the stock default in [roots/trellis master](https://github.com/roots/trellis/blob/master/group_vars/all/main.yml) — even after the November and December security releases. Roots deliberately keeps provisions declarative ("install what's missing, don't upgrade what's there"), floats only security-sensitive packages via `apt_security_package_state: latest`, and handles PHP patch releases as discrete events with the per-run override:
+
+```bash
+trellis provision --extra-vars apt_package_state=latest --tags php production
+```
+
+That keeps a provision from pulling unrelated base-package upgrades mid-run. It's the right default if you treat provisioning as configuration and upgrades as a separate maintenance window.
+
+We made `latest` permanent instead, for three reasons:
+
+1. **Nothing patches between provisions on our stack.** This Trellis has no `unattended-upgrades` role, so without `latest` a server sits on the old PHP build until someone remembers to run a provision. PHP security releases are now a monthly-ish event (November 19, December 16), and in the current climate — AI-assisted vulnerability research and exploit generation compressing the window between disclosure and weaponization — "until the next manual provision" is a long time to stay vulnerable.
+2. **For us, provision *is* the maintenance window.** We run provisions deliberately, so base packages floating to latest during a provision is acceptable — it's an upgrade window by design, not a surprise.
+3. **It's consistent with the rest of the config.** `apt_security_package_state` and `apt_dev_package_state` were already `latest`; extending the same patch-fast posture to the remaining packages is coherent rather than a special case.
+
+The tradeoff is real though: if you want reproducible, side-effect-free provisions, keep `apt_package_state: present` and use Roots' `--extra-vars` approach for security events — or scope `latest` to PHP only with a dedicated `php_package_state: latest` used in `roles/php/vars/version-specific-defaults.yml` and the `php_extensions_custom` entries, so base packages stay pinned while PHP floats.
 
 ## The runbook
 
@@ -84,7 +102,7 @@ Trellis older than v1.32.0 installs PHP from the Launchpad `ppa:ondrej/php`, whi
 ## Summary
 
 - PHP 8.5.14 (and 8.2.37/8.3.38/8.4.29/8.6.1) are security releases — patch all supported branches.
-- On Trellis, set `apt_package_state: latest` (upstream default) in `group_vars/all/main.yml`, otherwise `state: present` means provisioning never upgrades an installed `php8.5-*` package.
+- On Trellis, `apt_package_state: present` (the upstream default) means provisioning never upgrades an installed `php8.5-*` package. Roots' runbook overrides it per run with `--extra-vars apt_package_state=latest --tags php`; we set `apt_package_state: latest` permanently in `group_vars/all/main.yml` because this stack has no unattended-upgrades, releases come monthly, and exploitation follows disclosure fast — the provision should be the patch.
 - Verify with `apt-cache policy php8.5-fpm` before, `php -v` + `systemctl is-active php8.5-fpm` + an HTTPS 200 check after.
 - On Trellis ≥ 1.32.2 the CVE preconditions (session upload progress, `fastcgi_keep_conn`) are already off by default — but don't rely on that, upgrade.
 
